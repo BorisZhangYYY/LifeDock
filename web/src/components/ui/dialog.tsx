@@ -26,9 +26,14 @@ const DialogOverlay = React.forwardRef<HTMLDivElement, DialogPrimitive.Backdrop.
 DialogOverlay.displayName = "DialogOverlay";
 
 const dialogContentVariants = cva(
-  "bg-background fixed top-[50%] left-[50%] z-overlay flex max-h-[calc(100vh-2rem)] translate-x-[-50%] translate-y-[-50%] flex-col rounded-lg border shadow-lg transition-[opacity,scale] duration-200 data-starting-style:scale-95 data-starting-style:opacity-0 data-ending-style:scale-95 data-ending-style:opacity-0 sm:max-h-[calc(100vh-3rem)] md:max-h-[calc(100vh-4rem)]",
+  "bg-background z-overlay flex flex-col rounded-lg border shadow-lg transition-[opacity,scale] duration-200 data-starting-style:scale-95 data-starting-style:opacity-0 data-ending-style:scale-95 data-ending-style:opacity-0",
   {
     variants: {
+      scrollMode: {
+        inside:
+          "fixed top-[50%] left-[50%] max-h-[calc(100vh-2rem)] translate-x-[-50%] translate-y-[-50%] sm:max-h-[calc(100vh-3rem)] md:max-h-[calc(100vh-4rem)]",
+        outside: "relative my-auto shrink-0",
+      },
       size: {
         sm: "w-[calc(100%-2rem)] max-w-[calc(100%-2rem)] p-4 sm:w-[calc(100%-3rem)] sm:max-w-[calc(100%-3rem)] sm:p-6 md:w-full md:max-w-sm",
         default:
@@ -42,6 +47,7 @@ const dialogContentVariants = cva(
     },
     defaultVariants: {
       size: "default",
+      scrollMode: "inside",
     },
   },
 );
@@ -52,11 +58,11 @@ const DialogContent = React.forwardRef<
     VariantProps<typeof dialogContentVariants> & {
       showCloseButton?: boolean;
     }
->(({ className, children, showCloseButton = true, size, ...props }, ref) => (
-  <DialogPortal>
-    <DialogOverlay />
-    <DialogPrimitive.Popup ref={ref} className={cn(dialogContentVariants({ size }), className)} {...props}>
-      <div className="overflow-y-auto overflow-x-hidden flex-1 flex flex-col gap-4">{children}</div>
+>(({ className, children, showCloseButton = true, size, scrollMode, ...props }, ref) => {
+  const outside = scrollMode === "outside";
+  const popup = (
+    <DialogPrimitive.Popup ref={ref} className={cn(dialogContentVariants({ size, scrollMode }), className)} {...props}>
+      <div className={cn("flex flex-1 flex-col gap-4", !outside && "overflow-y-auto overflow-x-hidden")}>{children}</div>
       {showCloseButton && (
         <DialogPrimitive.Close className="ring-offset-background absolute top-4 end-4 rounded-xs opacity-70 transition-opacity hover:opacity-100 focus:ring-2 focus:ring-offset-2 focus:outline-hidden disabled:pointer-events-none [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4">
           <XIcon />
@@ -64,8 +70,23 @@ const DialogContent = React.forwardRef<
         </DialogPrimitive.Close>
       )}
     </DialogPrimitive.Popup>
-  </DialogPortal>
-));
+  );
+  return (
+    <DialogPortal>
+      <DialogOverlay />
+      {outside ? (
+        <DialogPrimitive.Viewport
+          data-slot="dialog-viewport"
+          className="fixed inset-0 z-overlay flex flex-col items-center overflow-y-auto overscroll-contain py-4 sm:py-6 md:py-8"
+        >
+          {popup}
+        </DialogPrimitive.Viewport>
+      ) : (
+        popup
+      )}
+    </DialogPortal>
+  );
+});
 DialogContent.displayName = "DialogContent";
 
 const DialogHeader = React.forwardRef<React.ElementRef<"div">, React.ComponentPropsWithoutRef<"div">>(({ className, ...props }, ref) => (

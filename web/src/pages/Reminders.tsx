@@ -128,7 +128,9 @@ const ReminderRow = ({
       </button>
       <div className="min-w-0 flex-1">
         <button type="button" className="block w-full text-left" onClick={onOpen}>
-          <span className={cn("block break-words text-sm leading-5", completed && "text-muted-foreground line-through")}>
+          <span
+            className={cn("block whitespace-pre-wrap wrap-anywhere text-sm leading-5", completed && "text-muted-foreground line-through")}
+          >
             {reminder.title}
           </span>
         </button>

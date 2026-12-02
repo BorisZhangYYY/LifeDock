@@ -1,17 +1,21 @@
 import { create } from "@bufbuild/protobuf";
 import { timestampDate, timestampFromDate } from "@bufbuild/protobuf/wkt";
-import { FileTextIcon, Trash2Icon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { FilePlusIcon, FileTextIcon, Trash2Icon } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import toast from "react-hot-toast";
 import { Link, useLocation } from "react-router-dom";
 import ConfirmDialog from "@/components/ConfirmDialog";
 import { ReminderDatePicker, ReminderTimePicker } from "@/components/Reminder/ReminderDateTimePicker";
+import ReminderMemoPicker from "@/components/Reminder/ReminderMemoPicker";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
+import { Textarea } from "@/components/ui/textarea";
+import { useCreateMemo } from "@/hooks/useMemoQueries";
 import { useCreateReminder, useDeleteReminder, useUpdateReminder } from "@/hooks/useReminderQueries";
+import { getErrorMessage } from "@/lib/error";
+import { type Memo, MemoSchema, Visibility } from "@/types/proto/api/v1/memo_service_pb";
 import {
   type Reminder,
   Reminder_Priority,
@@ -52,6 +56,7 @@ const defaultListLabel = (list: ReminderList, translatedDefault: string) =>
 const ReminderDetailDialog = ({ reminder, draft, lists, parent, open, onOpenChange }: Props) => {
   const t = useTranslate();
   const location = useLocation();
+  const createMemo = useCreateMemo();
   const createReminder = useCreateReminder();
   const updateReminder = useUpdateReminder();
   const deleteReminder = useDeleteReminder();
@@ -64,6 +69,11 @@ const ReminderDetailDialog = ({ reminder, draft, lists, parent, open, onOpenChan
   const [frequency, setFrequency] = useState("0");
   const [flagged, setFlagged] = useState(false);
   const [priority, setPriority] = useState("0");
+  const [linkedMemo, setLinkedMemo] = useState<Memo>();
+  const [newMemoContent, setNewMemoContent] = useState<string>();
+  const [memoAlreadySaved, setMemoAlreadySaved] = useState(false);
+  const saving = useRef(false);
+  const busy = createMemo.isPending || createReminder.isPending || updateReminder.isPending;
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
 
   const frequencyLabel =
@@ -103,8 +113,16 @@ const ReminderDetailDialog = ({ reminder, draft, lists, parent, open, onOpenChan
     setPriority(String(reminder?.priority ?? 0));
   }, [draft, lists, open, reminder]);
 
+  useEffect(() => {
+    if (!open) {
+      setLinkedMemo(undefined);
+      setNewMemoContent(undefined);
+      setMemoAlreadySaved(false);
+    }
+  }, [open]);
+
   const handleSave = async () => {
-    if (!title.trim() || !listName) return;
+    if (saving.current || !title.trim() || !listName || (newMemoContent !== undefined && !newMemoContent.trim())) return;
     const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
     const remindTime = dueDate && remindAt ? timestampFromDate(new Date(`${dueDate}T${remindAt}:00`)) : undefined;
     const recurrenceFrequency = Number(frequency) as ReminderRecurrence_Frequency;
@@ -127,23 +145,44 @@ const ReminderDetailDialog = ({ reminder, draft, lists, parent, open, onOpenChan
       flagged,
       priority: Number(priority) as Reminder_Priority,
     };
-    if (reminder) {
-      await updateReminder.mutateAsync({
-        reminder: { name: reminder.name, ...reminderFields },
-        updateMask: [
-          "title",
-          "reminder_list",
-          "due_date",
-          "remind_time",
-          "time_zone",
-          "advance_notice_seconds",
-          "recurrence",
-          "flagged",
-          "priority",
-        ],
-      });
-    } else {
-      await createReminder.mutateAsync({ parent, reminder: reminderFields });
+    saving.current = true;
+    try {
+      if (reminder) {
+        await updateReminder.mutateAsync({
+          reminder: { name: reminder.name, ...reminderFields },
+          updateMask: [
+            "title",
+            "reminder_list",
+            "due_date",
+            "remind_time",
+            "time_zone",
+            "advance_notice_seconds",
+            "recurrence",
+            "flagged",
+            "priority",
+          ],
+        });
+      } else {
+        let memo = linkedMemo;
+        if (newMemoContent !== undefined) {
+          try {
+            memo = await createMemo.mutateAsync(create(MemoSchema, { content: newMemoContent, visibility: Visibility.PRIVATE }));
+          } catch (error) {
+            toast.error(getErrorMessage(error, t("reminder.save-memo-failed")));
+            return;
+          }
+          // If writing the reminder fails, retry with the Memo already saved.
+          setLinkedMemo(memo);
+          setNewMemoContent(undefined);
+          setMemoAlreadySaved(true);
+        }
+        await createReminder.mutateAsync({ parent, reminder: { ...reminderFields, memo: memo?.name } });
+      }
+    } catch (error) {
+      toast.error(getErrorMessage(error, t("reminder.save-reminder-failed")));
+      return;
+    } finally {
+      saving.current = false;
     }
     toast.success(t("reminder.saved"));
     onOpenChange(false);
@@ -158,15 +197,22 @@ const ReminderDetailDialog = ({ reminder, draft, lists, parent, open, onOpenChan
 
   return (
     <>
-      <Dialog open={open} onOpenChange={onOpenChange}>
-        <DialogContent size="lg" className="p-0">
+      <Dialog open={open} onOpenChange={(nextOpen) => !saving.current && onOpenChange(nextOpen)}>
+        <DialogContent size="lg" scrollMode="outside" className="p-0 sm:p-0">
           <DialogHeader className="border-b px-5 py-4">
             <DialogTitle>{t("reminder.details")}</DialogTitle>
           </DialogHeader>
           <div className="space-y-5 px-5 pb-2">
-            <Input value={title} onChange={(event) => setTitle(event.target.value)} className="h-10 text-base font-medium" />
+            <Textarea
+              aria-label={t("common.title")}
+              rows={3}
+              wrap="soft"
+              value={title}
+              onChange={(event) => setTitle(event.target.value)}
+              className="resize-none text-base font-medium focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none md:text-base"
+            />
 
-            {reminder?.memo && (
+            {reminder?.memo ? (
               <Button
                 nativeButton={false}
                 variant="outline"
@@ -176,7 +222,55 @@ const ReminderDetailDialog = ({ reminder, draft, lists, parent, open, onOpenChan
                 <FileTextIcon className="size-4 text-primary" />
                 {t("reminder.open-linked-memo")}
               </Button>
-            )}
+            ) : open && !reminder ? (
+              <div className="space-y-2">
+                {newMemoContent === undefined ? (
+                  <>
+                    <div className="grid grid-cols-2 gap-2">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        className="min-w-0 gap-1.5 px-2 transition-colors"
+                        disabled={busy}
+                        onClick={() => setNewMemoContent("")}
+                      >
+                        <FilePlusIcon className="size-4 text-primary" />
+                        <span className="truncate">{t("reminder.new-linked-memo")}</span>
+                      </Button>
+                      <ReminderMemoPicker
+                        parent={parent}
+                        value={linkedMemo}
+                        disabled={busy}
+                        onChange={(memo) => {
+                          setLinkedMemo(memo);
+                          setMemoAlreadySaved(false);
+                        }}
+                      />
+                    </div>
+                    {memoAlreadySaved && <p className="text-xs text-muted-foreground">{t("reminder.memo-already-saved")}</p>}
+                  </>
+                ) : (
+                  <div className="space-y-2 rounded-xl border p-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <h3 className="text-sm font-medium">{t("reminder.new-linked-memo")}</h3>
+                      <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => setNewMemoContent(undefined)}>
+                        {t("common.cancel")}
+                      </Button>
+                    </div>
+                    <Textarea
+                      autoFocus
+                      aria-label={t("reminder.new-memo-content")}
+                      placeholder={t("reminder.new-memo-content")}
+                      value={newMemoContent}
+                      onChange={(event) => setNewMemoContent(event.target.value)}
+                      className="resize-none"
+                      disabled={busy}
+                    />
+                    <p className="text-xs text-muted-foreground">{t("reminder.new-memo-private-description")}</p>
+                  </div>
+                )}
+              </div>
+            ) : null}
 
             <section className="space-y-3">
               <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{t("reminder.date-and-time")}</h3>
@@ -270,13 +364,13 @@ const ReminderDetailDialog = ({ reminder, draft, lists, parent, open, onOpenChan
                 </Button>
               </div>
             )}
-            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+            <Button type="button" variant="outline" disabled={busy} onClick={() => onOpenChange(false)}>
               {t("common.cancel")}
             </Button>
             <Button
               type="button"
               onClick={handleSave}
-              disabled={!title.trim() || !listName || createReminder.isPending || updateReminder.isPending}
+              disabled={busy || !title.trim() || !listName || (newMemoContent !== undefined && !newMemoContent.trim())}
             >
               {t("common.save")}
             </Button>
