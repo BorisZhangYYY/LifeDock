@@ -1,3 +1,4 @@
+import type { RefObject } from "react";
 import type { Memo } from "@/types/proto/api/v1/memo_service_pb";
 import type { Reminder } from "@/types/proto/api/v1/reminder_service_pb";
 import type { MemoOriginScope } from "./navigation";
@@ -27,6 +28,7 @@ export interface MemoViewProps {
 }
 
 export interface MemoHeaderProps {
+  cardRef?: RefObject<HTMLElement | null>;
   timeDisplay?: MemoTimeDisplay;
   showCreator?: boolean;
   showVisibility?: boolean;

@@ -23,6 +23,7 @@ import type { MemoHeaderProps } from "../types";
 import MemoSpaceBadge from "./MemoSpaceBadge";
 
 const MemoHeader: React.FC<MemoHeaderProps> = ({
+  cardRef,
   timeDisplay = "relative",
   showCreator,
   showVisibility,
@@ -169,7 +170,7 @@ const MemoHeader: React.FC<MemoHeaderProps> = ({
           </TooltipProvider>
         )}
 
-        <MemoActionMenu memo={memo} parentScope={parentScope} readonly={readonly} onEdit={openEditor} />
+        <MemoActionMenu cardRef={cardRef} memo={memo} parentScope={parentScope} readonly={readonly} onEdit={openEditor} />
       </div>
     </div>
   );

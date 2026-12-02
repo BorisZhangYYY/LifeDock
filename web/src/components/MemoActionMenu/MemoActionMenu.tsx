@@ -32,10 +32,12 @@ import { useTranslate } from "@/utils/i18n";
 import { useMemoActionHandlers } from "./hooks";
 import MemoMoveDialog from "./MemoMoveDialog";
 import type { MemoActionMenuProps } from "./types";
+import { useMemoContextMenu } from "./useMemoContextMenu";
 
 const MemoActionMenu = (props: MemoActionMenuProps) => {
   const { memo, readonly } = props;
   const t = useTranslate();
+  const { open, onOpenChange, anchor } = useMemoContextMenu(props.cardRef);
 
   // Dialog state
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
@@ -69,11 +71,17 @@ const MemoActionMenu = (props: MemoActionMenuProps) => {
   });
 
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger render={<Button variant="ghost" size="icon" className="size-4" />}>
+    <DropdownMenu open={open} onOpenChange={onOpenChange}>
+      <DropdownMenuTrigger render={<Button variant="ghost" size="icon" className="size-4" aria-label={t("common.more")} />}>
         <MoreVerticalIcon className="text-muted-foreground" />
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" sideOffset={2}>
+      <DropdownMenuContent
+        anchor={anchor}
+        align={anchor ? "start" : "end"}
+        sideOffset={2}
+        finalFocus={anchor ? false : undefined}
+        aria-label={t("common.more")}
+      >
         {/* Edit actions (non-readonly, non-archived) */}
         {!readonly && !isArchived && (
           <>

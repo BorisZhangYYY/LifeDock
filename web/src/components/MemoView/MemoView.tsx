@@ -219,6 +219,7 @@ const MemoView: React.FC<MemoViewProps> = (props: MemoViewProps) => {
         </span>
       )}
       <MemoHeader
+        cardRef={cardRef}
         timeDisplay={timeDisplay}
         showCreator={showCreator}
         showVisibility={showVisibility}
