@@ -1,5 +1,36 @@
 # Changelog
 
+## [0.37.0](https://github.com/BorisZhangYYY/LifeDock/compare/v0.36.6...v0.37.0) (2026-12-02)
+
+### Features
+
+* Link a Memo while creating a reminder. The reminder details dialog can now
+  either pick an existing Memo or write a new private Memo inline; the Memo and
+  the reminder are saved together in a single request. A failed reminder save
+  keeps the new Memo and can be retried without creating a second one.
+* Wrap reminder titles. Long Chinese text, long links, and explicit line breaks
+  wrap inside the reminder details dialog and inside the reminder list, while
+  the compact reminder chips on Memo cards stay on one line.
+* Grow the reminder details dialog with its content. The dialog no longer caps
+  its own height and scrolls internally; the title and the new Memo field expand,
+  and the whole dialog scrolls when it outgrows the screen.
+* Open the memo action menu on right click, matching upstream Memos. Links,
+  images, selections, and the inline editor keep their native browser menus,
+  and Escape returns focus to the memo card.
+
+### Fixes
+
+* Validate the incoming content when an imported archive replaces an existing
+  Memo, so replacement archives cannot bypass managed image reference checks,
+  and keep attachments that the memo already held. Adapted from upstream Memos
+  pull request #6613.
+
+### Upgrade notes
+
+* No database migrations, dependency changes, or authentication changes are required.
+* Docker images remain at `ghcr.io/boriszhangyyy/memos`, with tags `0.37.0`,
+  `0.37`, and `stable`.
+
 ## [0.36.6](https://github.com/BorisZhangYYY/LifeDock/compare/v0.36.5...v0.36.6) (2026-11-10)
 
 ### Fixes and improvements
