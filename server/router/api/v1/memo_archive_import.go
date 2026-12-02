@@ -200,7 +200,7 @@ func (s *APIV1Service) ImportMemoArchive(ctx context.Context, user *store.User, 
 	}
 	for index := range archive.UnlinkedAttachments {
 		entry := &archive.UnlinkedAttachments[index]
-		if _, err := importer.importAttachment(entry); err != nil {
+		if _, _, err := importer.importAttachment(entry); err != nil {
 			importer.report.PersonalFailed++
 			importer.report.Failures = append(importer.report.Failures, &v1pb.MemoImportIssue{Message: "Attachment " + entry.UID + ": " + err.Error()})
 		}
@@ -273,14 +273,14 @@ func (i *memoArchiveImporter) createMemo(record *memoarchive.Memo, targetUID str
 			parentID = &parent.ID
 		}
 	}
-	added, err := i.importAttachments(record, nil)
+	toBind, created, err := i.importAttachments(record, nil)
 	if err != nil {
 		return err
 	}
 	// Creation never sets pinned or the lifecycle state; they follow in a
 	// second write, as they do for a memo created through the API.
 	wantPinned, wantRowStatus := memo.Pinned, memo.RowStatus
-	err = i.bindAttachments(memo, added, added, func(prepared *preparedMemoAttachments, required []int32) error {
+	err = i.bindAttachments(memo, memo.Content, toBind, created, func(prepared *preparedMemoAttachments, required []int32) error {
 		if err := i.service.createMemoWithMutation(i.ctx, i.user, memo, parentID, prepared, required, nil); err != nil {
 			return mapMemoCreateError(err, targetUID, "failed to create memo")
 		}
@@ -341,11 +341,11 @@ func (i *memoArchiveImporter) replaceMemo(record *memoarchive.Memo, existing *st
 	for _, attachment := range current {
 		names = append(names, &v1pb.Attachment{Name: AttachmentNamePrefix + attachment.UID})
 	}
-	added, err := i.importAttachments(record, current)
+	toBind, created, err := i.importAttachments(record, current)
 	if err != nil {
 		return err
 	}
-	err = i.bindAttachments(existing, append(names, added...), added, func(prepared *preparedMemoAttachments, required []int32) error {
+	err = i.bindAttachments(existing, next.Content, append(names, toBind...), created, func(prepared *preparedMemoAttachments, required []int32) error {
 		return i.service.applyMemoMutation(i.ctx, existing, prepared, update, required, nil)
 	})
 	if err != nil {
@@ -358,22 +358,22 @@ func (i *memoArchiveImporter) replaceMemo(record *memoarchive.Memo, existing *st
 }
 
 // bindAttachments prepares the memo's attachment set, resolves the managed
-// references in its content, and runs write. When any step fails, the
+// references in the incoming content, and runs write. When any step fails, the
 // attachments this run created for the memo are removed again.
-func (i *memoArchiveImporter) bindAttachments(memo *store.Memo, names, added []*v1pb.Attachment, write func(*preparedMemoAttachments, []int32) error) error {
+func (i *memoArchiveImporter) bindAttachments(memo *store.Memo, content string, names, created []*v1pb.Attachment, write func(*preparedMemoAttachments, []int32) error) error {
 	err := func() error {
 		prepared, err := i.service.prepareMemoAttachments(i.ctx, i.user, memo, names)
 		if err != nil {
 			return err
 		}
-		required, err := i.service.resolveMemoAttachmentReferences(memo.Content, prepared.normalized)
+		required, err := i.service.resolveMemoAttachmentReferences(content, prepared.normalized)
 		if err != nil {
 			return err
 		}
 		return write(prepared, required)
 	}()
 	if err != nil {
-		i.discardAttachments(added)
+		i.discardAttachments(created)
 	}
 	return err
 }
@@ -475,45 +475,49 @@ func (i *memoArchiveImporter) resolveMemo(uid string) (*store.Memo, error) {
 }
 
 // importAttachments creates the attachments of a record that the memo does
-// not already hold and returns their names for binding.
-func (i *memoArchiveImporter) importAttachments(record *memoarchive.Memo, current []*store.Attachment) ([]*v1pb.Attachment, error) {
+// not already hold and returns their names for binding and the newly stored subset.
+func (i *memoArchiveImporter) importAttachments(record *memoarchive.Memo, current []*store.Attachment) ([]*v1pb.Attachment, []*v1pb.Attachment, error) {
 	bound := make(map[string]struct{}, len(current))
 	for _, attachment := range current {
 		bound[attachment.UID] = struct{}{}
 	}
-	created := make([]*v1pb.Attachment, 0, len(record.Attachments))
+	toBind := make([]*v1pb.Attachment, 0, len(record.Attachments))
+	var created []*v1pb.Attachment
 	for index := range record.Attachments {
 		entry := &record.Attachments[index]
 		if _, ok := bound[entry.UID]; ok {
 			continue
 		}
-		name, err := i.importAttachment(entry)
+		name, stored, err := i.importAttachment(entry)
 		if err != nil {
 			i.discardAttachments(created)
-			return nil, errors.Wrapf(err, "attachment %s", entry.UID)
+			return nil, nil, errors.Wrapf(err, "attachment %s", entry.UID)
 		}
-		created = append(created, &v1pb.Attachment{Name: name})
+		attachment := &v1pb.Attachment{Name: name}
+		toBind = append(toBind, attachment)
+		if stored {
+			created = append(created, attachment)
+		}
 	}
-	return created, nil
+	return toBind, created, nil
 }
 
-// importAttachment stores one attachment entry and returns the resource name
-// to bind.
-func (i *memoArchiveImporter) importAttachment(entry *memoarchive.Attachment) (string, error) {
+// importAttachment returns the resource name to bind and whether it stored a new file.
+func (i *memoArchiveImporter) importAttachment(entry *memoarchive.Attachment) (string, bool, error) {
 	mimeType, ok := normalizeMimeType(entry.Type)
 	if !ok {
-		return "", errors.Errorf("invalid media type %q", entry.Type)
+		return "", false, errors.Errorf("invalid media type %q", entry.Type)
 	}
 	if !validateFilename(entry.Filename) {
-		return "", errors.New("filename contains invalid characters")
+		return "", false, errors.New("filename contains invalid characters")
 	}
 	uid, err := i.resolveAttachmentUID(entry)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	if uid == "" {
 		// An identical unlinked attachment already belongs to the user.
-		return AttachmentNamePrefix + entry.UID, nil
+		return AttachmentNamePrefix + entry.UID, false, nil
 	}
 	if entry.ExternalLink != "" {
 		attachment, err := i.service.Store.CreateAttachment(i.ctx, &store.Attachment{
@@ -526,16 +530,16 @@ func (i *memoArchiveImporter) importAttachment(entry *memoarchive.Attachment) (s
 			Reference:   entry.ExternalLink,
 		})
 		if err != nil {
-			return "", errors.Wrap(err, "failed to create external attachment")
+			return "", false, errors.Wrap(err, "failed to create external attachment")
 		}
-		return AttachmentNamePrefix + attachment.UID, nil
+		return AttachmentNamePrefix + attachment.UID, true, nil
 	}
 	if err := checkUploadSize(i.storageSetting, entry.Size); err != nil {
-		return "", err
+		return "", false, err
 	}
 	data, err := i.archive.ReadAttachment(entry)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	create := &store.Attachment{
 		UID:       uid,
@@ -557,9 +561,9 @@ func (i *memoArchiveImporter) importAttachment(entry *memoarchive.Attachment) (s
 	}
 	attachment, err := i.service.processAndSaveAttachment(i.ctx, create, i.storageSetting, bytes.NewReader(data))
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
-	return attachment.Name, nil
+	return attachment.Name, true, nil
 }
 
 // resolveAttachmentUID decides which UID a new attachment gets. It returns
