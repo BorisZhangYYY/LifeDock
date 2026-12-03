@@ -1,13 +1,13 @@
 # Changelog
 
-## [0.37.0](https://github.com/BorisZhangYYY/LifeDock/compare/v0.36.6...v0.37.0) (2026-12-02)
+## [0.37.0](https://github.com/BorisZhangYYY/LifeDock/compare/v0.36.6...v0.37.0) (2026-12-03)
 
 ### Features
 
 * Link a Memo while creating a reminder. The reminder details dialog can now
-  either pick an existing Memo or write a new private Memo inline; the Memo and
-  the reminder are saved together in a single request. A failed reminder save
-  keeps the new Memo and can be retried without creating a second one.
+  either pick an existing Memo or write a new private Memo inline. One click
+  saves the new Memo first and then saves the reminder with the link. If the
+  reminder save fails, retrying in the dialog reuses the Memo already saved.
 * Wrap reminder titles. Long Chinese text, long links, and explicit line breaks
   wrap inside the reminder details dialog and inside the reminder list, while
   the compact reminder chips on Memo cards stay on one line.
@@ -21,9 +21,9 @@
 ### Fixes
 
 * Validate the incoming content when an imported archive replaces an existing
-  Memo, so replacement archives cannot bypass managed image reference checks,
-  and keep attachments that the memo already held. Adapted from upstream Memos
-  pull request #6613.
+  Memo. On failure, discard only newly imported attachments, preserving files
+  that were already on the instance. Adapted from upstream Memos pull request
+  #6613.
 
 ### Upgrade notes
 
