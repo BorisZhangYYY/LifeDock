@@ -7,6 +7,9 @@ import { MemoSchema, Visibility } from "@/types/proto/api/v1/memo_service_pb";
 import { ReminderListSchema, ReminderSchema } from "@/types/proto/api/v1/reminder_service_pb";
 
 const state = vi.hoisted(() => ({ create: vi.fn(), createMemo: vi.fn(), update: vi.fn(), list: vi.fn(), toastError: vi.fn() }));
+vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({}) }));
+vi.mock("@/hooks/usePersonalFeatures", () => ({ default: () => ({}) }));
+vi.mock("@/components/MemoContent", () => ({ default: () => null }));
 vi.mock("@/hooks/useReminderQueries", () => ({
   useCreateReminder: () => ({ mutateAsync: state.create, isPending: false }),
   useUpdateReminder: () => ({ mutateAsync: state.update, isPending: false }),
@@ -22,14 +25,14 @@ vi.mock("react-hot-toast", () => ({ default: { success: vi.fn(), error: state.to
 const parent = "users/test";
 const lists = [create(ReminderListSchema, { name: `${parent}/reminderLists/default` })];
 
-function mount(title: string, edit = false) {
+function mount(title: string, edit = false, memo = "") {
   const onOpenChange = vi.fn();
   render(
     <MemoryRouter>
       <ReminderDetailDialog
         open
         draft={edit ? undefined : { title }}
-        reminder={edit ? create(ReminderSchema, { name: `${parent}/reminders/test`, title, reminderList: lists[0].name }) : undefined}
+        reminder={edit ? create(ReminderSchema, { name: `${parent}/reminders/test`, title, memo, reminderList: lists[0].name }) : undefined}
         parent={parent}
         lists={lists}
         onOpenChange={onOpenChange}
@@ -42,8 +45,8 @@ function mount(title: string, edit = false) {
 const save = () => fireEvent.click(screen.getByRole("button", { name: "common.save" }));
 const linkedMemo = create(MemoSchema, { name: "memos/release", creator: parent, snippet: "Release checklist" });
 
-async function selectMemo() {
-  fireEvent.click(screen.getByRole("button", { name: "reminder.link-memo" }));
+async function selectMemo(trigger = "reminder.link-memo") {
+  fireEvent.click(screen.getByRole("button", { name: trigger }));
   fireEvent.change(screen.getByRole("textbox", { name: "reference.search-placeholder" }), { target: { value: 'release "Q4"' } });
   await waitFor(() =>
     expect(state.list).toHaveBeenCalledWith(
@@ -52,6 +55,7 @@ async function selectMemo() {
     ),
   );
   fireEvent.click(screen.getByRole("button", { name: /Release checklist/ }));
+  fireEvent.click(screen.getByRole("button", { name: "reminder.confirm-link" }));
 }
 
 describe("reminder details", () => {
@@ -95,7 +99,7 @@ describe("reminder details", () => {
     await waitFor(() => expect(state.toastError).toHaveBeenCalledWith("a memo can link at most 3 reminders"));
     expect(onOpenChange).not.toHaveBeenCalled();
     expect(screen.getByRole("textbox", { name: "common.title" })).toHaveValue("Write release notes");
-    expect(screen.getByRole("button", { name: "reminder.link-memo: Release checklist" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "reminder.replace-memo" })).toBeVisible();
 
     fireEvent.click(screen.getByRole("button", { name: "common.unlink" }));
     save();
@@ -157,5 +161,75 @@ describe("reminder details", () => {
     await waitFor(() => expect(state.toastError).toHaveBeenCalledWith("Memo temporarily unavailable"));
     expect(state.create).not.toHaveBeenCalled();
     expect(content).toHaveValue("Release checklist");
+  });
+
+  it.each(["", "memos/previous"])("links or replaces a saved reminder's Memo on save (previous: %s)", async (previous) => {
+    mount("Saved reminder", true, previous);
+    await selectMemo(previous ? "reminder.replace-memo" : "reminder.link-memo");
+    expect(state.update).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "reminder.open-linked-memo" })).toHaveAttribute("href", "/memos/release");
+    save();
+    await waitFor(() =>
+      expect(state.update).toHaveBeenCalledWith({
+        reminder: expect.objectContaining({ memo: linkedMemo.name }),
+        updateMask: expect.arrayContaining(["memo"]),
+      }),
+    );
+  });
+
+  it("omits unchanged Memo links from updates", async () => {
+    mount("Saved reminder", true, linkedMemo.name);
+    save();
+    await waitFor(() => expect(state.update).toHaveBeenCalledOnce());
+    expect(state.update.mock.calls[0][0].updateMask).not.toContain("memo");
+    expect(state.update.mock.calls[0][0].reminder).not.toHaveProperty("memo");
+  });
+
+  it("explicitly clears an existing link", async () => {
+    mount("Saved reminder", true, linkedMemo.name);
+    fireEvent.click(screen.getByRole("button", { name: "common.unlink" }));
+    expect(state.update).not.toHaveBeenCalled();
+    save();
+    await waitFor(() =>
+      expect(state.update).toHaveBeenCalledWith({
+        reminder: expect.objectContaining({ memo: "" }),
+        updateMask: expect.arrayContaining(["memo"]),
+      }),
+    );
+  });
+
+  it("reuses a private Memo after an update fails", async () => {
+    const close = mount("Saved reminder", true);
+    state.createMemo.mockResolvedValue(linkedMemo);
+    state.update.mockRejectedValueOnce(new Error("Retry"));
+    fireEvent.click(screen.getByRole("button", { name: "reminder.new-linked-memo" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "reminder.new-memo-content" }), { target: { value: "Checklist" } });
+    save();
+    expect(await screen.findByText("reminder.memo-already-saved")).toBeVisible();
+    save();
+    await waitFor(() => expect(close).toHaveBeenCalledWith(false));
+    expect(state.createMemo).toHaveBeenCalledOnce();
+    expect(state.update).toHaveBeenCalledTimes(2);
+    expect(state.update).toHaveBeenLastCalledWith({
+      reminder: expect.objectContaining({ memo: linkedMemo.name }),
+      updateMask: expect.arrayContaining(["memo"]),
+    });
+  });
+
+  it("keeps a draft on the reminders page after picking a Memo", async () => {
+    mount("Write release notes");
+    await selectMemo();
+    expect(screen.queryByRole("button", { name: "reminder.open-linked-memo" })).toBeNull();
+    expect(screen.getByRole("button", { name: "reminder.new-linked-memo" })).toBeVisible();
+  });
+
+  it("keeps the link action full width once a Memo is linked", async () => {
+    mount("Write release notes");
+    await selectMemo();
+    const link = screen.getByRole("button", { name: "reminder.replace-memo" });
+    const unlink = screen.getByRole("button", { name: "common.unlink" });
+    expect(link).toHaveClass("w-full");
+    expect(unlink).toHaveClass("absolute");
+    expect(link.parentElement).toContainElement(unlink);
   });
 });

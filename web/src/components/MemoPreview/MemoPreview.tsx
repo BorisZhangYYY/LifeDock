@@ -1,6 +1,6 @@
 import { create } from "@bufbuild/protobuf";
 import { FileIcon } from "lucide-react";
-import { useMemo } from "react";
+import { type ReactNode, useMemo } from "react";
 import { extractMemoIdFromName } from "@/lib/resource-names";
 import { cn } from "@/lib/utils";
 import type { Attachment } from "@/types/proto/api/v1/attachment_service_pb";
@@ -39,6 +39,10 @@ const STUB_CONTEXT: MemoViewContextValue = {
   toggleBlurVisibility: () => {},
   openPreview: () => {},
 };
+
+export function MemoPreviewProvider({ children }: { children: ReactNode }) {
+  return <MemoViewContext.Provider value={STUB_CONTEXT}>{children}</MemoViewContext.Provider>;
+}
 
 const AttachmentThumbnails = ({ attachments }: { attachments: Attachment[] }) => {
   const visualAttachments = attachments.filter(
@@ -143,7 +147,7 @@ const MemoPreview = ({
   );
 
   return (
-    <MemoViewContext.Provider value={STUB_CONTEXT}>
+    <MemoPreviewProvider>
       <div
         className={cn(
           "pointer-events-none",
@@ -164,7 +168,7 @@ const MemoPreview = ({
             <AttachmentThumbnails attachments={attachmentOnlyItems} />
           ))}
       </div>
-    </MemoViewContext.Provider>
+    </MemoPreviewProvider>
   );
 };
 

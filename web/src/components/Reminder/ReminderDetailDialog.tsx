@@ -15,7 +15,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { useCreateMemo } from "@/hooks/useMemoQueries";
 import { useCreateReminder, useDeleteReminder, useUpdateReminder } from "@/hooks/useReminderQueries";
 import { getErrorMessage } from "@/lib/error";
-import { type Memo, MemoSchema, Visibility } from "@/types/proto/api/v1/memo_service_pb";
+import { MemoSchema, Visibility } from "@/types/proto/api/v1/memo_service_pb";
 import {
   type Reminder,
   Reminder_Priority,
@@ -69,7 +69,11 @@ const ReminderDetailDialog = ({ reminder, draft, lists, parent, open, onOpenChan
   const [frequency, setFrequency] = useState("0");
   const [flagged, setFlagged] = useState(false);
   const [priority, setPriority] = useState("0");
-  const [linkedMemo, setLinkedMemo] = useState<Memo>();
+  // Undefined keeps the persisted link. An empty string explicitly removes it.
+  const [pendingMemoName, setPendingMemoName] = useState<string>();
+  const memoName = pendingMemoName ?? reminder?.memo ?? "";
+  // A draft's pending pick is not an association yet: opening it would leave the reminders page and drop the draft.
+  const openMemoName = reminder ? memoName : "";
   const [newMemoContent, setNewMemoContent] = useState<string>();
   const [memoAlreadySaved, setMemoAlreadySaved] = useState(false);
   const saving = useRef(false);
@@ -114,12 +118,10 @@ const ReminderDetailDialog = ({ reminder, draft, lists, parent, open, onOpenChan
   }, [draft, lists, open, reminder]);
 
   useEffect(() => {
-    if (!open) {
-      setLinkedMemo(undefined);
-      setNewMemoContent(undefined);
-      setMemoAlreadySaved(false);
-    }
-  }, [open]);
+    setPendingMemoName(undefined);
+    setNewMemoContent(undefined);
+    setMemoAlreadySaved(false);
+  }, [open, reminder?.name]);
 
   const handleSave = async () => {
     if (saving.current || !title.trim() || !listName || (newMemoContent !== undefined && !newMemoContent.trim())) return;
@@ -147,9 +149,24 @@ const ReminderDetailDialog = ({ reminder, draft, lists, parent, open, onOpenChan
     };
     saving.current = true;
     try {
+      let nextMemoName = memoName;
+      if (newMemoContent !== undefined) {
+        try {
+          const memo = await createMemo.mutateAsync(create(MemoSchema, { content: newMemoContent, visibility: Visibility.PRIVATE }));
+          nextMemoName = memo.name;
+          setPendingMemoName(memo.name);
+        } catch (error) {
+          toast.error(getErrorMessage(error, t("reminder.save-memo-failed")));
+          return;
+        }
+        // If writing the reminder fails, retry with the Memo already saved.
+        setNewMemoContent(undefined);
+        setMemoAlreadySaved(true);
+      }
       if (reminder) {
+        const memoChanged = nextMemoName !== reminder.memo;
         await updateReminder.mutateAsync({
-          reminder: { name: reminder.name, ...reminderFields },
+          reminder: { name: reminder.name, ...reminderFields, ...(memoChanged && { memo: nextMemoName }) },
           updateMask: [
             "title",
             "reminder_list",
@@ -160,23 +177,11 @@ const ReminderDetailDialog = ({ reminder, draft, lists, parent, open, onOpenChan
             "recurrence",
             "flagged",
             "priority",
+            ...(memoChanged ? ["memo"] : []),
           ],
         });
       } else {
-        let memo = linkedMemo;
-        if (newMemoContent !== undefined) {
-          try {
-            memo = await createMemo.mutateAsync(create(MemoSchema, { content: newMemoContent, visibility: Visibility.PRIVATE }));
-          } catch (error) {
-            toast.error(getErrorMessage(error, t("reminder.save-memo-failed")));
-            return;
-          }
-          // If writing the reminder fails, retry with the Memo already saved.
-          setLinkedMemo(memo);
-          setNewMemoContent(undefined);
-          setMemoAlreadySaved(true);
-        }
-        await createReminder.mutateAsync({ parent, reminder: { ...reminderFields, memo: memo?.name } });
+        await createReminder.mutateAsync({ parent, reminder: { ...reminderFields, memo: nextMemoName || undefined } });
       }
     } catch (error) {
       toast.error(getErrorMessage(error, t("reminder.save-reminder-failed")));
@@ -212,37 +217,39 @@ const ReminderDetailDialog = ({ reminder, draft, lists, parent, open, onOpenChan
               className="resize-none text-base font-medium focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none md:text-base"
             />
 
-            {reminder?.memo ? (
-              <Button
-                nativeButton={false}
-                variant="outline"
-                className="w-full justify-start"
-                render={<Link to={`/${reminder.memo}`} state={{ from: returnLocation }} />}
-              >
-                <FileTextIcon className="size-4 text-primary" />
-                {t("reminder.open-linked-memo")}
-              </Button>
-            ) : open && !reminder ? (
+            {open && (
               <div className="space-y-2">
                 {newMemoContent === undefined ? (
                   <>
                     <div className="grid grid-cols-2 gap-2">
-                      <Button
-                        type="button"
-                        variant="outline"
-                        className="min-w-0 gap-1.5 px-2 transition-colors"
-                        disabled={busy}
-                        onClick={() => setNewMemoContent("")}
-                      >
-                        <FilePlusIcon className="size-4 text-primary" />
-                        <span className="truncate">{t("reminder.new-linked-memo")}</span>
-                      </Button>
+                      {openMemoName ? (
+                        <Button
+                          nativeButton={false}
+                          variant="outline"
+                          className="w-full justify-start"
+                          render={<Link to={`/${openMemoName}`} state={{ from: returnLocation }} />}
+                        >
+                          <FileTextIcon className="size-4 text-primary" />
+                          {t("reminder.open-linked-memo")}
+                        </Button>
+                      ) : (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          className="min-w-0 gap-1.5 px-2 transition-colors"
+                          disabled={busy}
+                          onClick={() => setNewMemoContent("")}
+                        >
+                          <FilePlusIcon className="size-4 text-primary" />
+                          <span className="truncate">{t("reminder.new-linked-memo")}</span>
+                        </Button>
+                      )}
                       <ReminderMemoPicker
                         parent={parent}
-                        value={linkedMemo}
+                        linked={!!memoName}
                         disabled={busy}
                         onChange={(memo) => {
-                          setLinkedMemo(memo);
+                          setPendingMemoName(memo?.name ?? "");
                           setMemoAlreadySaved(false);
                         }}
                       />
@@ -270,7 +277,7 @@ const ReminderDetailDialog = ({ reminder, draft, lists, parent, open, onOpenChan
                   </div>
                 )}
               </div>
-            ) : null}
+            )}
 
             <section className="space-y-3">
               <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{t("reminder.date-and-time")}</h3>
